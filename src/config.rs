@@ -47,13 +47,13 @@ impl Config {
         let config_file = std::env::var("CONFIG_FILE")
             .map_err(|e| {
                 let error = format!("Environment variable `CONFIG_FILE` not found {}", e);
-                log::error!("{}", error);
+                tracing::error!("{}", error);
                 error
             })?;
 
         let file = std::fs::File::open(config_file)
             .map_err(|e| {
-                log::error!("failed to open config file: {}", e);
+                tracing::error!("failed to open config file: {}", e);
                 e
             })?;
 

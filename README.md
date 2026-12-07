@@ -188,34 +188,6 @@ basic_auth_users:
   rlggyp: $2a$12$fKG1d9B5d7JDa78s7XBHDu/YD.46VK.t3W8BnujOwErrNCvRB9vsS
 ```
 
-### Example `log4rs.yaml`
-
-```yaml
-refresh_rate: 30 seconds
-
-appenders:
-  rolling_file:
-    kind: rolling_file
-    path: "/etc/pdu_exporter/logs/app.log"
-    policy:
-      kind: compound
-      trigger:
-        kind: size
-        limit: 1 mb
-      roller:
-        kind: fixed_window
-        pattern: "/etc/pdu_exporter/logs/app-{}.log"
-        base: 1
-        count: 7
-    encoder:
-      pattern: "{d(%Y-%m-%d %H:%M:%S)} [{l}] {t} - {m}{n}"
-
-root:
-  level: info
-  appenders:
-    - rolling_file
-```
-
 ## Docker Usage
 
 ### Docker Compose Example
@@ -231,12 +203,10 @@ services:
     pull_policy: always
     environment:
       - CONFIG_FILE=/etc/pdu_exporter/configs/pdu_exporter.yaml
-      - LOG_CONFIG_FILE=/etc/pdu_exporter/configs/log4rs.yaml
     ports:
       - 9117:9117
     volumes:
       - ./configs:/etc/pdu_exporter/configs
-      - ./logs:/etc/pdu_exporter/logs
     restart: unless-stopped
 ```
 
@@ -244,14 +214,12 @@ services:
 ```
 .
 ├── configs
-│   ├── pdu_exporter.yaml
-│   └── log4rs.yaml
-├── logs
+│   └── pdu_exporter.yaml
 └── docker-compose.yaml
 ```
 
-- Place your `pdu_exporter.yaml` and `log4rs.yaml` in the `configs` directory.
-- Logs will be written to the `logs` directory.
+- Place your `pdu_exporter.yaml` in the `configs` directory.
+- Logs go to stdout; view them with `docker logs pdu_exporter`. Set `RUST_LOG` (e.g. `debug`) to change the level; default is `info`.
 
 ---
 

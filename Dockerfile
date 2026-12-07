@@ -4,7 +4,7 @@ WORKDIR /app
 COPY ./Cargo.toml ./Cargo.lock ./
 COPY ./src ./src
 RUN cargo build --release
-RUN mkdir -p /etc/pdu_exporter/{configs,logs}
+RUN mkdir -p /etc/pdu_exporter/configs
 
 FROM gcr.io/distroless/cc
 COPY --from=builder /app/target/release/pdu_exporter /pdu_exporter

@@ -63,13 +63,13 @@ impl AppState {
                     continue;
                 }
 
-                log::info!("Reload triggered by subscriber...");
+                tracing::info!("Reload triggered by subscriber...");
                 match Config::get_config().and_then(AppConfig::new) {
                     Ok(new_config) => {
                         *app_state.config.write().await = new_config;
-                        log::info!("Reload complete.");
+                        tracing::info!("Reload complete.");
                     },
-                    Err(e) => log::error!("Failed to reload config: {}.", e)
+                    Err(e) => tracing::error!("Failed to reload config: {}.", e)
                 }
 
                 let _ = app_state.reload_tx.send(false);
@@ -83,7 +83,7 @@ impl AppState {
                 .expect("failed to bind SIGHUP");
 
             while hup.recv().await.is_some() {
-                log::info!("Received SIGHUP, sending reload signal...");
+                tracing::info!("Received SIGHUP, sending reload signal...");
                 let _ = app_state.reload_tx.send(true);
             }
         });
@@ -92,11 +92,12 @@ impl AppState {
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
-    let log_config_file = std::env::var("LOG_CONFIG_FILE")
-        .expect("Environment variable `LOG_CONFIG_FILE` not found");
-
-    log4rs::init_file(&log_config_file, Default::default())
-        .expect("Failed to init log4rs");
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
 
     let config = Config::get_config()?;
 
@@ -113,7 +114,7 @@ async fn main() -> Result<(), Error> {
         .with_state(app_state.clone());
 
     let bind_address = "0.0.0.0:9117";
-    log::info!("Server running on http://0.0.0.0:9117");
+    tracing::info!("Server running on http://0.0.0.0:9117");
 
     let listener = tokio::net::TcpListener::bind(bind_address).await.unwrap();
     axum::serve(listener, app)
@@ -129,8 +130,8 @@ async fn shutdown_signal() {
     let mut sigterm = signal(SignalKind::terminate()).expect("failed to bind SIGTERM handler");
 
     tokio::select! {
-        _ = sigint.recv() => log::info!("SIGINT received, Gracefully shutting down."),
-        _ = sigterm.recv() => log::info!("SIGTERM received, Gracefully shutting down."),
+        _ = sigint.recv() => tracing::info!("SIGINT received, Gracefully shutting down."),
+        _ = sigterm.recv() => tracing::info!("SIGTERM received, Gracefully shutting down."),
     }
 }
 
@@ -138,7 +139,7 @@ async fn reload_config(State(app_state): State<Arc<AppState>>) -> axum::response
     if app_state.reload_tx.send(true).is_ok() {
         (StatusCode::NO_CONTENT).into_response()
     } else {
-        log::error!("Failed to send reload signal");
+        tracing::error!("Failed to send reload signal");
         (StatusCode::INTERNAL_SERVER_ERROR).into_response()
     }
 }

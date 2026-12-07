@@ -26,7 +26,7 @@ async fn fetch_pdu_data(
     params: &HashMap<String, String>
 ) -> axum::response::Result<Box<[Box<str>]>> {
     let target = params.get("target").ok_or_else(|| {
-        log::debug!("Missing `target` parameter");
+        tracing::debug!("Missing `target` parameter");
         (StatusCode::BAD_REQUEST, "Missing `target` parameter")
     })?;
 
@@ -38,7 +38,7 @@ pub async fn pdu_metrics(
     State(state): State<Arc<AppState>>,
     Query(params): Query<HashMap<String, String>>
 ) -> axum::response::Result<impl IntoResponse> {
-    log::debug!("pdu_metrics called with params: {:?}", params);
+    tracing::debug!("pdu_metrics called with params: {:?}", params);
     let data = fetch_pdu_data(&state, &params).await?;
     Ok((StatusCode::OK, [(header::CONTENT_TYPE, "text/plain")], process_metrics(&data)).into_response())
 }
@@ -47,7 +47,7 @@ pub async fn pdu_metrics_json(
     State(state): State<Arc<AppState>>,
     Query(params): Query<HashMap<String, String>>
 ) -> axum::response::Result<impl IntoResponse> {
-    log::debug!("pdu_metrics_json called with params: {:?}", params);
+    tracing::debug!("pdu_metrics_json called with params: {:?}", params);
     let data = fetch_pdu_data(&state, &params).await?;
 
     let mut pdus: Vec<Pdu> = Vec::new();
@@ -79,7 +79,7 @@ pub async fn pdu_metrics_json(
             let index = i + TEMP_INDEX_OFFSET + (j * 3);
             let channel = (j + 1).to_string();
             if !data[index].is_empty() {
-                log::debug!("Processing temperature/humidity for address={}, channel={}", address, channel);
+                tracing::debug!("Processing temperature/humidity for address={}, channel={}", address, channel);
 
                 let temperature = data[index+1].parse::<f32>().unwrap_or(0.0);
                 let humidity = data[index+2].parse::<f32>().unwrap_or(0.0);
@@ -87,7 +87,7 @@ pub async fn pdu_metrics_json(
                 temperatures.push(temperature);
                 humidities.push(humidity);
             } else {
-                log::debug!("No temperature/humidity data for address={}, channel={}", address, channel);
+                tracing::debug!("No temperature/humidity data for address={}, channel={}", address, channel);
             }
         }
 
@@ -140,19 +140,19 @@ pub async fn pdu_names(
     State(state): State<Arc<AppState>>,
     Query(params): Query<HashMap<String, String>>
 ) -> axum::response::Result<impl IntoResponse> {
-    log::debug!("pdu_names called with params: {:?}", params);
+    tracing::debug!("pdu_names called with params: {:?}", params);
     let data = fetch_pdu_data(&state, &params).await?;
 
     let mut pdu_names: HashMap<String, String> = HashMap::new();
 
     let mut address = 1;
     for i in (0..RAW_DATA_LENGTH).step_by(METRIC_STEP) {
-        log::debug!("Inserting pdu_{}: # {} {}", address, address, data[i+1]);
+        tracing::debug!("Inserting pdu_{}: # {} {}", address, address, data[i+1]);
         pdu_names.insert(format!("pdu_{}", address), format!("# {} {}", address, data[i+1]));
         address += 1;
     }
 
-    log::debug!("rack_names response: {:?}", pdu_names);
+    tracing::debug!("rack_names response: {:?}", pdu_names);
 
     Ok((StatusCode::OK, Json(HashMap::from([("pdu_names", pdu_names)]))).into_response())
 }
@@ -161,7 +161,7 @@ pub async fn rack_names(
     State(state): State<Arc<AppState>>,
     Query(params): Query<HashMap<String, String>>
 ) -> axum::response::Result<impl IntoResponse> {
-    log::debug!("rack_names called with params: {:?}", params);
+    tracing::debug!("rack_names called with params: {:?}", params);
     let data = fetch_pdu_data(&state, &params).await?;
 
     let mut rack_names: HashSet<String> = HashSet::new();
@@ -191,7 +191,7 @@ pub async fn rack_names(
         rack_names_map.insert(format!("rack_{}", id+1), name);
     }
 
-    log::debug!("rack_names response: {:?}", rack_names_map);
+    tracing::debug!("rack_names response: {:?}", rack_names_map);
 
     Ok((StatusCode::OK, Json(HashMap::from([("rack_names", rack_names_map)]))).into_response())
 }
@@ -200,7 +200,7 @@ pub async fn rack_metrics(
     State(state): State<Arc<AppState>>,
     Query(params): Query<HashMap<String, String>>
 ) -> axum::response::Result<impl IntoResponse> {
-    log::debug!("rack_metrics called with params: {:?}", params);
+    tracing::debug!("rack_metrics called with params: {:?}", params);
     let data = fetch_pdu_data(&state, &params).await?;
 
     let mut pdus: Vec<Pdu> = Vec::new();

@@ -32,18 +32,18 @@ impl Client {
             .send()
             .await
             .map_err(|e| {
-                log::debug!("Request to {} failed: {}", target, e);
+                tracing::debug!("Request to {} failed: {}", target, e);
                 (StatusCode::SERVICE_UNAVAILABLE, "PDU Unreachable").into_response()
             })?;
 
         
         if response.status() != StatusCode::OK {
-            log::debug!("Device at {} returned error: {}", target, response.status().as_str());
+            tracing::debug!("Device at {} returned error: {}", target, response.status().as_str());
             return Err((StatusCode::BAD_GATEWAY, "Device returned error").into_response());
         }
 
         let body: String = response.text().await.map_err(|e| {
-            log::debug!("Failed to read body from {}: {}", target, e);
+            tracing::debug!("Failed to read body from {}: {}", target, e);
             (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body").into_response()
         })?;
 
@@ -53,11 +53,11 @@ impl Client {
             .into_boxed_slice();
 
         if data.len() < RAW_DATA_LENGTH {
-            log::debug!("Incomplete data from {}: expected at least {}, got {}", target, RAW_DATA_LENGTH, data.len());
+            tracing::debug!("Incomplete data from {}: expected at least {}, got {}", target, RAW_DATA_LENGTH, data.len());
             return Err((StatusCode::BAD_GATEWAY, "Malformed or truncated response from device").into_response());
         }
 
-        log::debug!("Successfully fetched data from {}", target);
+        tracing::debug!("Successfully fetched data from {}", target);
         Ok(data)
     }
 }

@@ -36,10 +36,10 @@ impl BasicAuth {
     }
 
     fn is_valid_basic_auth_header(auth_header: &str) -> Option<Credential> {
-        log::debug!("Checking if Authorization header is valid Basic Auth: {}", auth_header);
+        tracing::debug!("Checking if Authorization header is valid Basic Auth: {}", auth_header);
 
         if !(auth_header.starts_with("Basic") && auth_header.len() > 6) {
-            log::debug!("Auth header does not start with `Basic` or is too short");
+            tracing::debug!("Auth header does not start with `Basic` or is too short");
             return None;
         }
 
@@ -49,12 +49,12 @@ impl BasicAuth {
             Ok(bytes) =>  match String::from_utf8(bytes) {
                 Ok(s) => s,
                 Err(_) => {
-                    log::debug!("Failed to decode base64 to UTF-8");
+                    tracing::debug!("Failed to decode base64 to UTF-8");
                     return None;
                 },
             },
             Err(_) => {
-                log::debug!("Failed to decode base64 from auth header");
+                tracing::debug!("Failed to decode base64 from auth header");
                 return None;
             },
         };
@@ -71,14 +71,14 @@ impl BasicAuth {
         let parts: Vec<&str> = credential.splitn(2,':').collect();
 
         if parts.len() != 2 {
-            log::debug!("Credential does not contain a valid `user:pass` format");
+            tracing::debug!("Credential does not contain a valid `user:pass` format");
             return None;
         }
 
         let username = parts[0].to_string();
         let password = parts[1].to_string();
 
-        log::debug!("Parsed username: {}, password: [REDACTED]", username);
+        tracing::debug!("Parsed username: {}, password: [REDACTED]", username);
         Some((username, password))
     }
 
@@ -92,7 +92,7 @@ impl BasicAuth {
                 let verified = match bcrypt::verify(password, &hash) {
                     Ok(is_valid) => is_valid,
                     Err(e) => {
-                        log::warn!("Bcrypt verification error for user '{}': {}", username, e);
+                        tracing::warn!("Bcrypt verification error for user '{}': {}", username, e);
                         false
                     }
                 };
@@ -107,11 +107,11 @@ impl BasicAuth {
                     }
                 }
 
-                log::debug!("Password verification for user {}: {}", username, verified);
+                tracing::debug!("Password verification for user {}: {}", username, verified);
                 verified
             },
             None => {
-                log::debug!("User {} not found in credentials", username);
+                tracing::debug!("User {} not found in credentials", username);
                 false
             }
         }
@@ -132,7 +132,7 @@ pub async fn basic_auth(
         let state = state.config.read().await;
 
         if state.basic_auth.credentials.is_empty() {
-            log::debug!("No credentials configured, skipping auth");
+            tracing::debug!("No credentials configured, skipping auth");
             return Ok(next.run(request).await);
         }
 
@@ -141,7 +141,7 @@ pub async fn basic_auth(
             .and_then(|header| header.to_str().ok());
     
         let Some(auth_header) = auth_header else {
-            log::debug!("No Authorization header found");
+            tracing::debug!("No Authorization header found");
             return Err((StatusCode::UNAUTHORIZED, headers))
         };
 
@@ -154,7 +154,7 @@ pub async fn basic_auth(
 
             let is_cached = state.basic_auth.hashed_credential_cache.read().await.contains(&hashed_credential);
             if is_cached {
-                log::debug!("Authorization header found in cache, skipping further verification");
+                tracing::debug!("Authorization header found in cache, skipping further verification");
                 return Ok(next.run(request).await);
             }
         }
@@ -163,10 +163,10 @@ pub async fn basic_auth(
     }
 
     if is_valid_userpass {
-        log::debug!("Authorization successful");
+        tracing::debug!("Authorization successful");
         Ok(next.run(request).await)
     } else {
-        log::debug!("Authorization failed");
+        tracing::debug!("Authorization failed");
         Err((StatusCode::UNAUTHORIZED, headers))
     }
 }
