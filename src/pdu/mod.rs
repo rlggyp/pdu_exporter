@@ -10,6 +10,8 @@ const NAME: usize = 1;
 const CURRENT: usize = 10;
 const VOLTAGE: usize = 11;
 const POWER: usize = 12;
+const POWER_FACTOR: usize = 13;
+const ENERGY: usize = 14;
 // Per channel: [marker, temperature, humidity].
 const SENSORS: usize = 15;
 const SENSOR_CHANNELS: usize = 16;

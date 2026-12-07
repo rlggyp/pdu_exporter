@@ -1,200 +1,89 @@
-use super::{METRIC_STEP, RAW_DATA_LENGTH};
+use std::fmt::Write;
 
-struct GaugeVec {
-    name: String,
-    help: String,
-    labels: Vec<String>,
-    samples: Vec<String>,
-}
+use super::{CURRENT, ENERGY, POWER, POWER_FACTOR, SENSORS, SENSOR_CHANNELS, VOLTAGE, blocks};
+// The tests below reach RAW_DATA_LENGTH through `use super::*`.
+#[cfg(test)]
+use super::RAW_DATA_LENGTH;
 
-impl GaugeVec {
-    fn new(name: &str, help: &str, labels: &[&str]) -> Self {
-        let help_str = format!("# HELP {name} {help}\n# TYPE {name} gauge\n");
-        tracing::debug!("Creating GaugeVec: name={}, help={}, labels={:?}", name, help, labels);
-        Self {
-            name: name.to_string(),
-            help: help_str,
-            labels: labels.into_iter().map(|s| s.to_string()).collect(),
-            samples: Vec::new(),
-        }
+/// One gauge family: `# HELP`, `# TYPE` and its samples. Writes nothing when there are no samples.
+fn family(out: &mut String, name: &str, help: &str, samples: &[(String, String)]) {
+    if samples.is_empty() {
+        return;
     }
-
-    fn with_label_values(&mut self, labels: &[&str]) -> GaugeSample<'_> {
-        tracing::debug!("with_label_values for {} with labels {:?}", self.name, labels);
-        let label_str = self.labels.iter()
-            .zip(labels.iter())
-            .map(|(k, v)| format!(r#"{}="{}""#, k, v))
-            .collect::<Vec<String>>()
-            .join(",");
-
-        GaugeSample {
-            name: &self.name,
-            labels: label_str,
-            samples: &mut self.samples,
-        }
-    }
-
-    fn render(&mut self) -> String {
-        tracing::debug!("Rendering GaugeVec: {}", self.name);
-        self.samples.sort();
-        format!("{}{}", self.help, self.samples.join("\n"))
-    }
-}
-
-struct GaugeSample<'a> {
-    name: &'a str,
-    labels: String,
-    samples: &'a mut Vec<String>,
-}
-
-impl<'a> GaugeSample<'a> {
-    fn set(&mut self, value: &str) {
-        tracing::debug!("Setting sample for {} with labels {{{}}}: value={}", self.name, self.labels, value);
-        let formatted = format_number(value);
-
-        let sample: String;
-        if self.labels.is_empty() {
-            sample = format!("{} {}", self.name, formatted);
+    let _ = writeln!(out, "# HELP {name} {help}\n# TYPE {name} gauge");
+    for (labels, value) in samples {
+        if labels.is_empty() {
+            let _ = writeln!(out, "{name} {value}");
         } else {
-            sample = format!("{}{{{}}} {}", self.name, self.labels, formatted);
+            let _ = writeln!(out, "{name}{{{labels}}} {value}");
         }
-
-        self.samples.push(sample);
     }
 }
 
+/// Non-finite values become 0, as before. `+ 0.0` turns -0 into 0.
+fn format_value(number: f64) -> String {
+    if number.is_finite() { (number + 0.0).to_string() } else { "0".to_string() }
+}
+
+/// Empty or unparsable fields become 0, as before.
 fn format_number(number: &str) -> String {
-    tracing::debug!("Formatting number: {}", number);
-    if let Ok(num) = number.parse::<f64>() {
-        if !num.is_finite() {
-            tracing::debug!("Number is not finite, returning 0");
-            return "0".to_string()
-        }
-
-        if num.fract() == 0.0 {
-            tracing::debug!("Number is integer: {}", num);
-            (num as i64).to_string()
-        } else {
-            tracing::debug!("Number is float: {}", num);
-            num.to_string()
-        }
-    } else {
-        tracing::debug!("Failed to parse number, returning 0");
-        "0".to_string()
-    }
+    number.parse().map_or_else(|_| "0".to_string(), format_value)
 }
 
-struct PduMetrics {
-    current: GaugeVec,
-    voltage: GaugeVec,
-    power: GaugeVec,
-    power_factor: GaugeVec,
-    energy: GaugeVec,
-    temperature: GaugeVec,
-    humidity: GaugeVec,
-    sensor_exists: GaugeVec,
-    total_power: GaugeVec,
-    total_current: GaugeVec,
-}
+pub fn process_metrics(data: &[Box<str>]) -> String {
+    let mut current = Vec::new();
+    let mut voltage = Vec::new();
+    let mut power = Vec::new();
+    let mut power_factor = Vec::new();
+    let mut energy = Vec::new();
+    let mut temperature = Vec::new();
+    let mut humidity = Vec::new();
+    let mut total_power: f64 = 0.0;
+    let mut total_current: f64 = 0.0;
 
-impl PduMetrics {
-    fn export_metrics(&mut self) -> String {
-       tracing::debug!("Exporting metrics");
-       let mut metrics = vec![
-           &mut self.current,
-           &mut self.voltage,
-           &mut self.power,
-           &mut self.power_factor,
-           &mut self.energy,
-           &mut self.temperature,
-           &mut self.humidity,
-           &mut self.sensor_exists,
-           &mut self.total_power,
-           &mut self.total_current,
-        ];
+    for (index, block) in blocks(data).enumerate() {
+        let address = index + 1;
+        let labels = format!(r#"address="{address}""#);
 
-       metrics.sort_by(|a, b| a.name.cmp(&b.name));
-       metrics.iter_mut()
-           .filter_map(|m| {
-               if !m.samples.is_empty() {
-                   tracing::debug!("Rendering metric: {}", m.name);
-                   Some(m.render())
-               } else {
-                   tracing::debug!("Skipping empty metric: {}", m.name);
-                   None
-               }
-           })
-           .collect::<Vec<String>>()
-           .join("\n")
-    }
-}
+        current.push((labels.clone(), format_number(&block[CURRENT])));
+        voltage.push((labels.clone(), format_number(&block[VOLTAGE])));
+        power.push((labels.clone(), format_number(&block[POWER])));
+        power_factor.push((labels.clone(), format_number(&block[POWER_FACTOR])));
+        energy.push((labels, format_number(&block[ENERGY])));
 
-pub fn process_metrics(data: &Box<[Box<str>]>) -> String {
-    tracing::debug!("Processing metrics for data length: {}", data.len());
-    let mut metrics = build_metrics();
+        total_power += block[POWER].parse::<f64>().unwrap_or(0.0);
+        total_current += block[CURRENT].parse::<f64>().unwrap_or(0.0);
 
-    let mut total_power: f32 = 0.0;
-    let mut total_current: f32 = 0.0;
-
-    let mut addr = 1;
-    for i in (0..RAW_DATA_LENGTH).step_by(METRIC_STEP) {
-        let address = addr.to_string();
-        tracing::debug!("Processing address: {}", address);
-        addr += 1;
-
-        metrics.current.with_label_values(&[&address]).set(&data[i+10]);
-        metrics.voltage.with_label_values(&[&address]).set(&data[i+11]);
-        metrics.power.with_label_values(&[&address]).set(&data[i+12]);
-        metrics.power_factor.with_label_values(&[&address]).set(&data[i+13]);
-        metrics.energy.with_label_values(&[&address]).set(&data[i+14]);
-
-        total_power += (data[i+12]).parse::<f32>().unwrap_or(0.0);
-        total_current += (data[i+10]).parse::<f32>().unwrap_or(0.0);
-
-        const TEMP_INDEX_OFFSET: usize = 15;
-
-        for j in 0..16 {
-            let index = i + TEMP_INDEX_OFFSET + (j * 3);
-            let channel = (j + 1).to_string();
-            if !data[index].is_empty() {
-                tracing::debug!("Processing temperature/humidity for address={}, channel={}", address, channel);
-                metrics.temperature.with_label_values(&[&address, &channel]).set(&data[index+1]);
-                metrics.humidity.with_label_values(&[&address, &channel]).set(&data[index+2]);
-            } else {
-                tracing::debug!("No temperature/humidity data for address={}, channel={}", address, channel);
+        for j in 0..SENSOR_CHANNELS {
+            let index = SENSORS + (j * 3);
+            if !block[index].is_empty() {
+                let labels = format!(r#"address="{address}",channel="{}""#, j + 1);
+                temperature.push((labels.clone(), format_number(&block[index + 1])));
+                humidity.push((labels, format_number(&block[index + 2])));
             }
         }
     }
 
-    let has_temperature = (!metrics.temperature.samples.is_empty() as u8).to_string();
-    let has_humidity = (!metrics.humidity.samples.is_empty() as u8).to_string();
+    let sensor_exists = vec![
+        (r#"type="humidity""#.to_string(), (!humidity.is_empty() as u8).to_string()),
+        (r#"type="temperature""#.to_string(), (!temperature.is_empty() as u8).to_string()),
+    ];
 
-    tracing::debug!("Sensor exists: temperature={}, humidity={}", has_temperature, has_humidity);
+    // Families in alphabetical order, as the old renderer sorted them.
+    let mut out = String::new();
+    family(&mut out, "current", "Current in ampere", &current);
+    family(&mut out, "energy", "Energy in kWh", &energy);
+    family(&mut out, "humidity", "Humidity in percent", &humidity);
+    family(&mut out, "power", "Power in watt", &power);
+    family(&mut out, "power_factor", "Power factor in ratio (0.0 - 1.0)", &power_factor);
+    family(&mut out, "sensor_exists", "Sensor exists (bool)", &sensor_exists);
+    family(&mut out, "temperature", "Temperature in celsius", &temperature);
+    family(&mut out, "total_current", "Total current in amperes", &[(String::new(), format_value(total_current))]);
+    family(&mut out, "total_power", "Total power consumption in watts", &[(String::new(), format_value(total_power))]);
+    family(&mut out, "voltage", "Voltage in volt", &voltage);
 
-    metrics.total_power.with_label_values(&[]).set(&total_power.to_string());
-    metrics.total_current.with_label_values(&[]).set(&total_current.to_string());
-
-    metrics.sensor_exists.with_label_values(&["temperature"]).set(&has_temperature);
-    metrics.sensor_exists.with_label_values(&["humidity"]).set(&has_humidity);
-    let result = metrics.export_metrics();
-    tracing::debug!("Final metrics output:\n{}", result);
-    result
-}
-
-fn build_metrics() -> PduMetrics {
-    tracing::debug!("Building PduMetrics struct");
-    PduMetrics {
-        current: GaugeVec::new("current", "Current in ampere", &["address"]),
-        voltage: GaugeVec::new("voltage", "Voltage in volt", &["address"]),
-        power: GaugeVec::new("power", "Power in watt", &["address"]),
-        power_factor: GaugeVec::new("power_factor", "Power factor in ratio (0.0 - 1.0)", &["address"]),
-        energy: GaugeVec::new("energy", "Energy in kWh", &["address"]),
-        temperature: GaugeVec::new("temperature", "Temperature in celsius", &["address", "channel"]),
-        humidity: GaugeVec::new("humidity", "Humidity in percent", &["address", "channel"]),
-        sensor_exists: GaugeVec::new("sensor_exists", "Sensor exists (bool)", &["type"]),
-        total_power: GaugeVec::new("total_power", "Total power consumption in watts", &[]),
-        total_current: GaugeVec::new("total_current", "Total current in amperes", &[]),
-    }
+    tracing::debug!("Rendered {} bytes of metrics", out.len());
+    out
 }
 
 #[cfg(test)]

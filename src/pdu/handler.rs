@@ -40,7 +40,7 @@ pub async fn pdu_metrics(
 ) -> axum::response::Result<impl IntoResponse> {
     tracing::debug!("pdu_metrics called with params: {:?}", params);
     let data = fetch_pdu_data(&state, &params).await?;
-    Ok((StatusCode::OK, [(header::CONTENT_TYPE, "text/plain")], process_metrics(&data)).into_response())
+    Ok((StatusCode::OK, [(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")], process_metrics(&data)).into_response())
 }
 
 pub async fn pdu_metrics_json(
