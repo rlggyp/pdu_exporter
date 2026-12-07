@@ -101,6 +101,7 @@ async fn main() -> Result<(), Error> {
 
     let config = Config::get_config()?;
 
+    let base_path = config.base_path.trim_matches('/').to_string();
     let app_state = AppState::new(config)?;
 
     let app = Router::new()
@@ -112,6 +113,8 @@ async fn main() -> Result<(), Error> {
         .route("/api/rack-metrics", get(pdu::handler::rack_metrics))
         .route_layer(axum::middleware::from_fn_with_state(app_state.clone(), basic_auth))
         .with_state(app_state.clone());
+    // Serve under a prefix when behind a reverse proxy that does not strip it.
+    let app = if base_path.is_empty() { app } else { Router::new().nest(&format!("/{base_path}"), app) };
 
     let bind_address = "0.0.0.0:9117";
     tracing::info!("Server running on http://0.0.0.0:9117");

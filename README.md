@@ -186,6 +186,10 @@ scrape_configs:
 basic_auth_users:
   user: $2a$12$eId/v3HxJFjZWCkeTV/.VeUg5Qie66aPumgGlzELcy2ndCxpo5fV6
   rlggyp: $2a$12$fKG1d9B5d7JDa78s7XBHDu/YD.46VK.t3W8BnujOwErrNCvRB9vsS
+# Optional URL prefix when served behind a reverse proxy that does not strip it.
+# e.g. base_path: /pdu-exporter  ->  /pdu-exporter/pdu, /pdu-exporter/-/reload, ...
+# Leave empty if the proxy strips the prefix. Read at startup only (not on reload).
+base_path: ""
 ```
 
 ## Docker Usage

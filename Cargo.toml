@@ -19,7 +19,7 @@ blake3 = "1.8.7"
 getrandom = "0.4.3"
 reqwest = "0.13.5"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_yaml = "0.9.34"
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "signal"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+yaml_serde = "0.10.7"

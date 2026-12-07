@@ -27,6 +27,8 @@ pub struct Config {
     pub scrape_configs: ScrapeConfigs,
     #[serde(default = "Config::default_basic_auth_users")]
     pub basic_auth_users: HashMap<String, String>,
+    #[serde(default)]
+    pub base_path: String,
 }
 
 impl Config {
@@ -57,7 +59,7 @@ impl Config {
                 e
             })?;
 
-        let config: Config = serde_yaml::from_reader(file)?;
+        let config: Config = yaml_serde::from_reader(file)?;
 
         Ok(config)
     }
