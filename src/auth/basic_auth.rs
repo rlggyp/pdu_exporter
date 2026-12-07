@@ -3,7 +3,11 @@ use crate::AppState;
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 use axum::{extract::{Request, State}, http::{HeaderMap, HeaderValue, StatusCode, header}, middleware::Next, response::{IntoResponse, Response}};
 use base64::{engine::general_purpose, Engine};
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, Semaphore};
+
+// bcrypt hash (cost 12) of a random, discarded secret. Verified against for unknown usernames
+// so they take as long as known ones. Keep the cost equal to the hashes in basic_auth_users.
+const DUMMY_BCRYPT_HASH: &str = "$2b$12$NaoIKmeNT0UVg2veijoLwuFn9Giyj9aY934qfWm3nsdOiRAXy9FGe";
 
 #[derive(Clone)]
 pub struct Credential {
@@ -16,6 +20,7 @@ pub struct BasicAuth {
     pub credentials: HashMap<String, String>,
     pub hashed_credential_cache: Arc<RwLock<HashSet<String>>>,
     pub cache_key: [u8; 32],
+    pub bcrypt_permits: Arc<Semaphore>,
 }
 
 impl BasicAuth {
@@ -27,6 +32,9 @@ impl BasicAuth {
             credentials,
             hashed_credential_cache: Arc::new(RwLock::new(HashSet::new())),
             cache_key: key,
+            bcrypt_permits: Arc::new(Semaphore::new(
+                std::thread::available_parallelism().map_or(1, |n| n.get()),
+            )),
         }
     }
 
@@ -36,14 +44,19 @@ impl BasicAuth {
     }
 
     fn is_valid_basic_auth_header(auth_header: &str) -> Option<Credential> {
-        tracing::debug!("Checking if Authorization header is valid Basic Auth: {}", auth_header);
+        tracing::debug!("Checking if Authorization header is valid Basic Auth");
 
-        if !(auth_header.starts_with("Basic") && auth_header.len() > 6) {
-            tracing::debug!("Auth header does not start with `Basic` or is too short");
+        let Some((scheme, encoded)) = auth_header.split_once(' ') else {
+            tracing::debug!("Auth header has no scheme separator");
+            return None;
+        };
+
+        if !scheme.eq_ignore_ascii_case("basic") {
+            tracing::debug!("Auth header scheme is not `Basic`");
             return None;
         }
 
-        let encoded= auth_header[6..].to_string();
+        let encoded = encoded.trim().to_string();
 
         let decoded = match general_purpose::STANDARD.decode(&encoded) {
             Ok(bytes) =>  match String::from_utf8(bytes) {
@@ -82,39 +95,51 @@ impl BasicAuth {
         Some((username, password))
     }
 
-    async fn verify(&self, credential: Credential) -> bool {
+    /// `Err(503)` when too many bcrypt checks are already running.
+    async fn verify(&self, credential: Credential) -> Result<bool, StatusCode> {
         let Some((username, password)) = self.parse_user_pass(&credential.decoded) else {
-            return false;
+            return Ok(false);
         };
 
-        match self.credentials.get(&username) {
-            Some(hash) => {
-                let verified = match bcrypt::verify(password, &hash) {
-                    Ok(is_valid) => is_valid,
-                    Err(e) => {
-                        tracing::warn!("Bcrypt verification error for user '{}': {}", username, e);
-                        false
-                    }
-                };
+        let Ok(permit) = self.bcrypt_permits.clone().try_acquire_owned() else {
+            tracing::warn!("Too many concurrent bcrypt verifications, rejecting request");
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        };
 
-                if verified {
-                    let hashed_credential = BasicAuth::hash_credential(&self.cache_key, &credential.encoded);
+        let user_hash = self.credentials.get(&username).cloned();
+        let user_exists = user_hash.is_some();
+        let hash = user_hash.unwrap_or_else(|| DUMMY_BCRYPT_HASH.to_string());
 
-                    let is_cached = self.hashed_credential_cache.read().await.contains(&hashed_credential);
-                    if !is_cached {
-                        let mut cache = self.hashed_credential_cache.write().await;
-                        cache.insert(hashed_credential);
-                    }
-                }
+        let result = tokio::task::spawn_blocking(move || {
+            let _permit = permit; // released when bcrypt finishes, even if the request was dropped
+            bcrypt::verify(password, &hash)
+        })
+        .await;
 
-                tracing::debug!("Password verification for user {}: {}", username, verified);
-                verified
-            },
-            None => {
-                tracing::debug!("User {} not found in credentials", username);
+        let verified = match result {
+            Ok(Ok(is_valid)) => user_exists && is_valid,
+            Ok(Err(e)) => {
+                tracing::warn!("Bcrypt verification error for user '{}': {}", username, e);
                 false
             }
+            Err(e) => {
+                tracing::error!("Bcrypt verification task failed: {}", e);
+                false
+            }
+        };
+
+        if verified {
+            let hashed_credential = BasicAuth::hash_credential(&self.cache_key, &credential.encoded);
+
+            let is_cached = self.hashed_credential_cache.read().await.contains(&hashed_credential);
+            if !is_cached {
+                let mut cache = self.hashed_credential_cache.write().await;
+                cache.insert(hashed_credential);
+            }
         }
+
+        tracing::debug!("Password verification for user {} (exists: {}): {}", username, user_exists, verified);
+        Ok(verified)
     }
 }
 
@@ -159,7 +184,10 @@ pub async fn basic_auth(
             }
         }
 
-        is_valid_userpass = state.basic_auth.verify(credential).await;
+        is_valid_userpass = match state.basic_auth.verify(credential).await {
+            Ok(is_valid) => is_valid,
+            Err(status) => return Err((status, HeaderMap::new())),
+        };
     }
 
     if is_valid_userpass {
@@ -168,5 +196,32 @@ pub async fn basic_auth(
     } else {
         tracing::debug!("Authorization failed");
         Err((StatusCode::UNAUTHORIZED, headers))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_basic_scheme_case_insensitively() {
+        // "dXNlcjpwYXNz" = base64("user:pass")
+        for header in ["Basic dXNlcjpwYXNz", "basic dXNlcjpwYXNz", "BASIC dXNlcjpwYXNz"] {
+            let credential = BasicAuth::is_valid_basic_auth_header(header).expect(header);
+            assert_eq!(credential.decoded, "user:pass");
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_headers() {
+        for header in ["BasicdXNlcjpwYXNz", "Bearer dXNlcjpwYXNz", "Basic", "Basic !!!"] {
+            assert!(BasicAuth::is_valid_basic_auth_header(header).is_none(), "{header}");
+        }
+    }
+
+    #[test]
+    fn dummy_hash_is_valid_bcrypt() {
+        // An invalid hash would make bcrypt return Err instantly and reopen the timing leak.
+        assert_eq!(bcrypt::verify("not-the-secret", DUMMY_BCRYPT_HASH).ok(), Some(false));
     }
 }
