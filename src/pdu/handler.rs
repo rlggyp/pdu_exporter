@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::AppState;
 
-use super::{METRIC_STEP, RAW_DATA_LENGTH, metrics::process_metrics};
+use super::{CURRENT, NAME, POWER, SENSORS, SENSOR_CHANNELS, VOLTAGE, blocks, metrics::process_metrics};
 
 #[derive(Debug, serde::Serialize, Clone)]
 struct Pdu {
@@ -51,19 +51,19 @@ pub async fn pdu_metrics_json(
     let data = fetch_pdu_data(&state, &params).await?;
 
     let mut pdus: Vec<Pdu> = Vec::new();
-    let mut address: i8 = 1;
 
     let mut total_current: f32 = 0.0;
     let mut total_power: f32 = 0.0;
     let mut temperatures: Vec<f32> = Vec::new();
     let mut humidities: Vec<f32> = Vec::new();
 
-    for i in (0..RAW_DATA_LENGTH).step_by(METRIC_STEP) {
-        let name = data[i+1].to_string();
+    for (index, block) in blocks(&data).enumerate() {
+        let address = index + 1;
+        let name = block[NAME].to_string();
 
-        let current = data[i+10].parse::<f32>().unwrap_or(0.0);
-        let voltage = data[i+11].parse::<f32>().unwrap_or(0.0);
-        let power = data[i+12].parse::<f32>().unwrap_or(0.0);
+        let current = block[CURRENT].parse::<f32>().unwrap_or(0.0);
+        let voltage = block[VOLTAGE].parse::<f32>().unwrap_or(0.0);
+        let power = block[POWER].parse::<f32>().unwrap_or(0.0);
 
         let pdu = Pdu {
             address: address.to_string(),
@@ -73,16 +73,14 @@ pub async fn pdu_metrics_json(
             power,
         };
 
-        const TEMP_INDEX_OFFSET: usize = 15;
-
-        for j in 0..16 {
-            let index = i + TEMP_INDEX_OFFSET + (j * 3);
+        for j in 0..SENSOR_CHANNELS {
+            let index = SENSORS + (j * 3);
             let channel = (j + 1).to_string();
-            if !data[index].is_empty() {
+            if !block[index].is_empty() {
                 tracing::debug!("Processing temperature/humidity for address={}, channel={}", address, channel);
 
-                let temperature = data[index+1].parse::<f32>().unwrap_or(0.0);
-                let humidity = data[index+2].parse::<f32>().unwrap_or(0.0);
+                let temperature = block[index+1].parse::<f32>().unwrap_or(0.0);
+                let humidity = block[index+2].parse::<f32>().unwrap_or(0.0);
 
                 temperatures.push(temperature);
                 humidities.push(humidity);
@@ -95,7 +93,6 @@ pub async fn pdu_metrics_json(
         total_power += power;
 
         pdus.push(pdu);
-        address += 1;
     }
 
     let average_temperature = if !temperatures.is_empty() {
@@ -145,11 +142,10 @@ pub async fn pdu_names(
 
     let mut pdu_names: HashMap<String, String> = HashMap::new();
 
-    let mut address = 1;
-    for i in (0..RAW_DATA_LENGTH).step_by(METRIC_STEP) {
-        tracing::debug!("Inserting pdu_{}: # {} {}", address, address, data[i+1]);
-        pdu_names.insert(format!("pdu_{}", address), format!("# {} {}", address, data[i+1]));
-        address += 1;
+    for (index, block) in blocks(&data).enumerate() {
+        let address = index + 1;
+        tracing::debug!("Inserting pdu_{}: # {} {}", address, address, block[NAME]);
+        pdu_names.insert(format!("pdu_{}", address), format!("# {} {}", address, block[NAME]));
     }
 
     tracing::debug!("rack_names response: {:?}", pdu_names);
@@ -166,12 +162,12 @@ pub async fn rack_names(
 
     let mut rack_names: HashSet<String> = HashSet::new();
 
-    for i in (0..RAW_DATA_LENGTH).step_by(METRIC_STEP) {
-        if data[i+1].is_empty() {
+    for block in blocks(&data) {
+        if block[NAME].is_empty() {
             continue;
         }
 
-        let rack_name = strip_suffix_ab(&data[i+1])
+        let rack_name = strip_suffix_ab(&block[NAME])
             .trim()
             .to_string();
 
@@ -206,16 +202,16 @@ pub async fn rack_metrics(
     let mut pdus: Vec<Pdu> = Vec::new();
     let mut address: i8 = 1;
 
-    for i in (0..RAW_DATA_LENGTH).step_by(METRIC_STEP) {
-        let name = data[i+1].to_string();
+    for block in blocks(&data) {
+        let name = block[NAME].to_string();
 
         if name.is_empty() {
             continue;
         }
 
-        let current = data[i+10].parse::<f32>().unwrap_or(0.0);
-        let voltage = data[i+11].parse::<f32>().unwrap_or(0.0);
-        let power = data[i+12].parse::<f32>().unwrap_or(0.0);
+        let current = block[CURRENT].parse::<f32>().unwrap_or(0.0);
+        let voltage = block[VOLTAGE].parse::<f32>().unwrap_or(0.0);
+        let power = block[POWER].parse::<f32>().unwrap_or(0.0);
 
         let pdu = Pdu {
             address: address.to_string(),
