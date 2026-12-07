@@ -196,3 +196,78 @@ fn build_metrics() -> PduMetrics {
         total_current: GaugeVec::new("total_current", "Total current in amperes", &[]),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_data() -> Vec<Box<str>> {
+        vec!["".into(); RAW_DATA_LENGTH]
+    }
+
+    fn has_line(out: &str, line: &str) -> bool {
+        out.lines().any(|l| l == line)
+    }
+
+    #[test]
+    fn renders_known_fields() {
+        let mut data = empty_data();
+        data[10] = "1.5".into();
+        data[11] = "220.1".into();
+        data[12] = "330".into();
+        data[13] = "0.95".into();
+        data[14] = "12.25".into();
+        data[15] = "1".into();
+        data[16] = "24.5".into();
+        data[17] = "60".into();
+        data[63 + 10] = "2.5".into();
+        data[63 + 12] = "550".into();
+        let out = process_metrics(&data.into_boxed_slice());
+        for line in [
+            r#"current{address="1"} 1.5"#,
+            r#"voltage{address="1"} 220.1"#,
+            r#"power{address="1"} 330"#,
+            r#"power_factor{address="1"} 0.95"#,
+            r#"energy{address="1"} 12.25"#,
+            r#"current{address="2"} 2.5"#,
+            r#"power{address="2"} 550"#,
+            r#"current{address="32"} 0"#,
+            r#"temperature{address="1",channel="1"} 24.5"#,
+            r#"humidity{address="1",channel="1"} 60"#,
+            r#"sensor_exists{type="temperature"} 1"#,
+            r#"sensor_exists{type="humidity"} 1"#,
+            "total_power 880",
+            "total_current 4",
+            "# TYPE current gauge",
+        ] {
+            assert!(has_line(&out, line), "missing {line}\n{out}");
+        }
+        assert_eq!(out.lines().filter(|l| l.starts_with("current{")).count(), 32);
+        assert_eq!(out.lines().filter(|l| l.starts_with("temperature{")).count(), 1);
+    }
+
+    #[test]
+    fn empty_fields_give_zeroes_and_no_sensors() {
+        let out = process_metrics(&empty_data().into_boxed_slice());
+        for line in [
+            r#"current{address="1"} 0"#,
+            r#"sensor_exists{type="temperature"} 0"#,
+            r#"sensor_exists{type="humidity"} 0"#,
+            "total_power 0",
+            "total_current 0",
+        ] {
+            assert!(has_line(&out, line), "missing {line}\n{out}");
+        }
+        assert!(!out.contains("# HELP temperature"));
+        assert!(!out.contains("# HELP humidity"));
+    }
+
+    #[test]
+    fn non_numeric_and_non_finite_become_zero() {
+        assert_eq!(format_number("abc"), "0");
+        assert_eq!(format_number("NaN"), "0");
+        assert_eq!(format_number("inf"), "0");
+        assert_eq!(format_number("2.0"), "2");
+        assert_eq!(format_number("0.5"), "0.5");
+    }
+}

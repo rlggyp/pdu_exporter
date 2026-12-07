@@ -101,7 +101,7 @@ mod tests {
     // Documentation-only addresses (RFC 5737, RFC 3849, .test TLD), not real devices.
     #[test]
     fn accepts_plain_host_and_port() {
-        for target in ["192.0.2.10", "192.0.2.10:8080", "pdu.example.test", "[2001:db8::1]:80"] {
+        for target in ["192.0.2.10", "192.0.2.10:8080", "pdu.example.test", "[2001:db8::1]:80", "192.168.1.10", "192.168.1.10:8080", "pdu1.local"] {
             assert!(status_url(target).is_some(), "{target}");
         }
     }
@@ -117,6 +117,10 @@ mod tests {
             "192.0.2.10#x",
             "192.0.2.10:99999",
             "bad host",
+            "host/admin",
+            "user@host",
+            "host?x=1",
+            "host#frag",
         ] {
             assert!(status_url(target).is_none(), "{target}");
         }

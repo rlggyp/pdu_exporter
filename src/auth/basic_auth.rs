@@ -220,6 +220,20 @@ mod tests {
     }
 
     #[test]
+    fn keeps_colons_in_password() {
+        let credential = BasicAuth::is_valid_basic_auth_header("Basic dXNlcjpwYTpzcw==").expect("valid header");
+        assert_eq!(credential.decoded, "user:pa:ss");
+        let auth = BasicAuth::new(HashMap::new());
+        assert_eq!(auth.parse_user_pass(&credential.decoded), Some(("user".to_string(), "pa:ss".to_string())));
+    }
+
+    #[test]
+    fn rejects_credential_without_colon() {
+        let auth = BasicAuth::new(HashMap::new());
+        assert_eq!(auth.parse_user_pass(&"userpass".to_string()), None);
+    }
+
+    #[test]
     fn dummy_hash_is_valid_bcrypt() {
         // An invalid hash would make bcrypt return Err instantly and reopen the timing leak.
         assert_eq!(bcrypt::verify("not-the-secret", DUMMY_BCRYPT_HASH).ok(), Some(false));
