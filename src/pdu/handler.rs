@@ -30,7 +30,7 @@ async fn fetch_pdu_data(
         (StatusCode::BAD_REQUEST, "Missing `target` parameter")
     })?;
 
-    let state = state.config.read().await;
+    let state: Arc<crate::AppConfig> = state.config.read().await.clone();
     Ok(state.client.fetch_data(target).await?)
 }
 

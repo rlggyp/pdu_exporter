@@ -129,7 +129,7 @@ pub async fn basic_auth(
     let is_valid_userpass;
 
     {
-        let state = state.config.read().await;
+        let state: Arc<crate::AppConfig> = state.config.read().await.clone();
 
         if state.basic_auth.credentials.is_empty() {
             tracing::debug!("No credentials configured, skipping auth");

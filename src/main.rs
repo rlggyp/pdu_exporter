@@ -32,18 +32,17 @@ impl AppConfig {
     }
 }
 
-#[derive(Clone)]
 pub struct AppState {
-    config: Arc<RwLock<AppConfig>>,
-    reload_tx: watch::Sender<bool>,
+    config: RwLock<Arc<AppConfig>>,
+    reload_tx: watch::Sender<()>,
 }
 
 impl AppState {
     pub fn new(config: Config) -> Result<Arc<Self>, Error> {
         let config = AppConfig::new(config)?;
 
-        let (reload_tx, reload_rx) = watch::channel(false);
-        let config = Arc::new(RwLock::new(config));
+        let (reload_tx, reload_rx) = watch::channel(());
+        let config = RwLock::new(Arc::new(config));
 
         let app_state = Arc::new(AppState {
             config,
@@ -56,23 +55,20 @@ impl AppState {
         Ok(app_state)
     }
 
-    fn spawn_reload_config_subscriber(app_state: Arc<AppState>, mut reload_rx: watch::Receiver<bool>) {
+    async fn reload(&self) -> Result<(), Error> {
+        let new_config = Config::get_config().and_then(AppConfig::new)?;
+        *self.config.write().await = Arc::new(new_config);
+        Ok(())
+    }
+
+    fn spawn_reload_config_subscriber(app_state: Arc<AppState>, mut reload_rx: watch::Receiver<()>) {
         tokio::spawn(async move {
             while reload_rx.changed().await.is_ok() {
-                if !*reload_rx.borrow() {
-                    continue;
-                }
-
                 tracing::info!("Reload triggered by subscriber...");
-                match Config::get_config().and_then(AppConfig::new) {
-                    Ok(new_config) => {
-                        *app_state.config.write().await = new_config;
-                        tracing::info!("Reload complete.");
-                    },
-                    Err(e) => tracing::error!("Failed to reload config: {}.", e)
+                match app_state.reload().await {
+                    Ok(()) => tracing::info!("Reload complete."),
+                    Err(e) => tracing::error!("Failed to reload config: {}.", e),
                 }
-
-                let _ = app_state.reload_tx.send(false);
             }
         });
     }
@@ -84,7 +80,7 @@ impl AppState {
 
             while hup.recv().await.is_some() {
                 tracing::info!("Received SIGHUP, sending reload signal...");
-                let _ = app_state.reload_tx.send(true);
+                let _ = app_state.reload_tx.send(());
             }
         });
     }
@@ -139,10 +135,15 @@ async fn shutdown_signal() {
 }
 
 async fn reload_config(State(app_state): State<Arc<AppState>>) -> axum::response::Response {
-    if app_state.reload_tx.send(true).is_ok() {
-        (StatusCode::NO_CONTENT).into_response()
-    } else {
-        tracing::error!("Failed to send reload signal");
-        (StatusCode::INTERNAL_SERVER_ERROR).into_response()
+    tracing::info!("Reload triggered by HTTP request...");
+    match app_state.reload().await {
+        Ok(()) => {
+            tracing::info!("Reload complete.");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => {
+            tracing::error!("Failed to reload config: {}.", e);
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
 }
