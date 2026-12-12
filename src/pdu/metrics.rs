@@ -5,12 +5,12 @@ use super::{CURRENT, ENERGY, POWER, POWER_FACTOR, SENSORS, SENSOR_CHANNELS, VOLT
 #[cfg(test)]
 use super::RAW_DATA_LENGTH;
 
-/// One gauge family: `# HELP`, `# TYPE` and its samples. Writes nothing when there are no samples.
-fn family(out: &mut String, name: &str, help: &str, samples: &[(String, String)]) {
+/// One metric family: `# HELP`, `# TYPE` and its samples. Writes nothing when there are no samples.
+fn family(out: &mut String, name: &str, kind: &str, help: &str, samples: &[(String, String)]) {
     if samples.is_empty() {
         return;
     }
-    let _ = writeln!(out, "# HELP {name} {help}\n# TYPE {name} gauge");
+    let _ = writeln!(out, "# HELP {name} {help}\n# TYPE {name} {kind}");
     for (labels, value) in samples {
         if labels.is_empty() {
             let _ = writeln!(out, "{name} {value}");
@@ -71,16 +71,16 @@ pub fn process_metrics(data: &[Box<str>]) -> String {
 
     // Families in alphabetical order, as the old renderer sorted them.
     let mut out = String::new();
-    family(&mut out, "current", "Current in ampere", &current);
-    family(&mut out, "energy", "Energy in kWh", &energy);
-    family(&mut out, "humidity", "Humidity in percent", &humidity);
-    family(&mut out, "power", "Power in watt", &power);
-    family(&mut out, "power_factor", "Power factor in ratio (0.0 - 1.0)", &power_factor);
-    family(&mut out, "sensor_exists", "Sensor exists (bool)", &sensor_exists);
-    family(&mut out, "temperature", "Temperature in celsius", &temperature);
-    family(&mut out, "total_current", "Total current in amperes", &[(String::new(), format_value(total_current))]);
-    family(&mut out, "total_power", "Total power consumption in watts", &[(String::new(), format_value(total_power))]);
-    family(&mut out, "voltage", "Voltage in volt", &voltage);
+    family(&mut out, "current", "gauge", "Current in ampere", &current);
+    family(&mut out, "energy_total", "counter", "Energy in kWh", &energy);
+    family(&mut out, "humidity", "gauge", "Humidity in percent", &humidity);
+    family(&mut out, "power", "gauge", "Power in watt", &power);
+    family(&mut out, "power_factor", "gauge", "Power factor in ratio (0.0 - 1.0)", &power_factor);
+    family(&mut out, "sensor_exists", "gauge", "Sensor exists (bool)", &sensor_exists);
+    family(&mut out, "temperature", "gauge", "Temperature in celsius", &temperature);
+    family(&mut out, "total_current", "gauge", "Total current in amperes", &[(String::new(), format_value(total_current))]);
+    family(&mut out, "total_power", "gauge", "Total power consumption in watts", &[(String::new(), format_value(total_power))]);
+    family(&mut out, "voltage", "gauge", "Voltage in volt", &voltage);
 
     tracing::debug!("Rendered {} bytes of metrics", out.len());
     out
@@ -117,7 +117,8 @@ mod tests {
             r#"voltage{address="1"} 220.1"#,
             r#"power{address="1"} 330"#,
             r#"power_factor{address="1"} 0.95"#,
-            r#"energy{address="1"} 12.25"#,
+            r#"energy_total{address="1"} 12.25"#,
+            "# TYPE energy_total counter",
             r#"current{address="2"} 2.5"#,
             r#"power{address="2"} 550"#,
             r#"current{address="32"} 0"#,
