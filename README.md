@@ -52,99 +52,31 @@ kill -s SIGHUP $(pidof pdu_exporter)
 ```
 GET /pdu?target=192.168.1.1
 ```
-### `/api/pdu-names`
+### `/api/names`
 
 **Method:** `GET`  
-**Description:** Returns a list of pdu names extracted from each PDU address block.  
+**Description:** Returns the name of each PDU, in address order. An empty `name` means the slot has no name.  
 **Query Parameters:**  
 * `target`: IP address or hostname of the PDU.
 
 #### Example:
 ```
-GET /api/pdu-names?target=192.168.1.1
+GET /api/names?target=192.168.1.1
 ```
 #### Example Response (JSON):
 
 ```
 {
-  "pdu_names": {
-    "pdu_1": "DC 01-01 A",
-    "pdu_2": "DC 01-01 B",
-    "pdu_3": "DC 02-02 A",
+  "names": [
+    { "address": "1", "name": "DC 01-01 A" },
+    { "address": "2", "name": "DC 01-01 B" },
+    { "address": "3", "name": "DC 02-02 A" },
     ...
-    "pdu_32": "DC 32-32 A"
-  }
+    { "address": "32", "name": "DC 32-32 A" }
+  ]
 }
 ```
 
-### `/api/rack-names`
-
-**Method:** `GET`  
-**Description:** Returns a list of rack names extracted from each PDU address block.  
-**Query Parameters:**
-
-* `target`: IP address or hostname of the PDU.
-
-#### Example:
-```
-GET /api/rack-names?target=192.168.1.1
-```
-#### Example Response (JSON):
-```
-{
-  "rack_names": {
-    "rack_1": "DC 01-01",
-    "rack_2": "DC 02-02",
-    ...
-    "rack_32": "DC 32-32"
-  }
-}
-```
-### `/api/rack-metrics`
-
-**Method:** `GET`  
-**Description:** Returns a metrics from each rack.  
-**Query Parameters:**
-
-* `target`: IP address or hostname of the PDU.
-
-#### Example:
-```
-GET /api/rack-metrics?target=192.168.1.1
-```
-#### Example Response (JSON):
-```
-{
-  "rack_metrics": {
-    "DC 01-01": [
-      {
-        "address": "5",
-        "name": "DC 01-01 A",
-        "voltage": 221.1,
-        "current": 2.3,
-        "power": 379.0
-      },
-      {
-        "address": "6",
-        "name": "DC 01-01 B",
-        "voltage": 219.9,
-        "current": 11.1,
-        "power": 2420.0
-      },
-      {
-        "address": "",
-        "name": "Total",
-        "voltage": 220.5,
-        "current": 13.400001,
-        "power": 2799.0
-      }
-    ],
-    "DC ...": [
-      ...
-    ]
-  }
-}
-```
 ## Prometheus Integration
 
 ### Sample Scrape Config:

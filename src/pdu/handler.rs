@@ -1,10 +1,10 @@
 use axum::{extract::{Query, State}, http::{header, StatusCode}, response::IntoResponse, Json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::AppState;
 
-use super::{CURRENT, NAME, POWER, SENSORS, SENSOR_CHANNELS, VOLTAGE, blocks, metrics::process_metrics};
+use super::{CURRENT, ENERGY, NAME, POWER, POWER_FACTOR, SENSORS, SENSOR_CHANNELS, VOLTAGE, blocks, metrics::process_metrics};
 
 #[derive(Debug, serde::Serialize, Clone)]
 struct Pdu {
@@ -13,12 +13,14 @@ struct Pdu {
     voltage: f32,
     current: f32,
     power: f32,
+    power_factor: f32,
+    energy_total: f32,
 }
 
-fn strip_suffix_ab(text: &str) -> &str {
-    text.strip_suffix('A')
-        .or_else(|| text.strip_suffix('B'))
-        .unwrap_or(text)
+#[derive(serde::Serialize)]
+struct Name {
+    address: String,
+    name: String,
 }
 
 async fn fetch_pdu_data(
@@ -52,8 +54,8 @@ pub async fn pdu_metrics_json(
 
     let mut pdus: Vec<Pdu> = Vec::new();
 
-    let mut total_current: f32 = 0.0;
-    let mut total_power: f32 = 0.0;
+    let mut total_current: f64 = 0.0;
+    let mut total_power: f64 = 0.0;
     let mut temperatures: Vec<f32> = Vec::new();
     let mut humidities: Vec<f32> = Vec::new();
 
@@ -64,6 +66,8 @@ pub async fn pdu_metrics_json(
         let current = block[CURRENT].parse::<f32>().unwrap_or(0.0);
         let voltage = block[VOLTAGE].parse::<f32>().unwrap_or(0.0);
         let power = block[POWER].parse::<f32>().unwrap_or(0.0);
+        let power_factor = block[POWER_FACTOR].parse::<f32>().unwrap_or(0.0);
+        let energy_total = block[ENERGY].parse::<f32>().unwrap_or(0.0);
 
         let pdu = Pdu {
             address: address.to_string(),
@@ -71,6 +75,8 @@ pub async fn pdu_metrics_json(
             current,
             voltage,
             power,
+            power_factor,
+            energy_total,
         };
 
         for j in 0..SENSOR_CHANNELS {
@@ -89,8 +95,9 @@ pub async fn pdu_metrics_json(
             }
         }
 
-        total_current += current;
-        total_power += power;
+        // Parse from the raw field as f64, same as /pdu, so both endpoints print the same sum.
+        total_current += block[CURRENT].parse::<f64>().unwrap_or(0.0);
+        total_power += block[POWER].parse::<f64>().unwrap_or(0.0);
 
         pdus.push(pdu);
     }
@@ -109,15 +116,15 @@ pub async fn pdu_metrics_json(
 
     #[derive(serde::Serialize)]
     struct Summary {
-        total_current: f32,
-        total_power: f32,
+        total_current: f64,
+        total_power: f64,
         average_temperature: f32,
         average_humidity: f32,
     }
 
     #[derive(serde::Serialize)]
     struct Response {
-        pdu_metrics: Vec<Pdu>,
+        metrics: Vec<Pdu>,
         summary: Summary,
     }
 
@@ -128,7 +135,7 @@ pub async fn pdu_metrics_json(
         average_humidity
     };
 
-    let response = Response { pdu_metrics: pdus, summary: summary};
+    let response = Response { metrics: pdus, summary: summary};
 
     Ok((StatusCode::OK, Json(response)).into_response())
 }
@@ -140,144 +147,14 @@ pub async fn pdu_names(
     tracing::debug!("pdu_names called with params: {:?}", params);
     let data = fetch_pdu_data(&state, &params).await?;
 
-    let mut pdu_names: HashMap<String, String> = HashMap::new();
+    let names: Vec<Name> = blocks(&data).enumerate()
+        .map(|(index, block)| Name { address: (index + 1).to_string(), name: block[NAME].to_string() })
+        .collect();
 
-    for (index, block) in blocks(&data).enumerate() {
-        let address = index + 1;
-        tracing::debug!("Inserting pdu_{}: # {} {}", address, address, block[NAME]);
-        pdu_names.insert(format!("pdu_{}", address), format!("# {} {}", address, block[NAME]));
+    #[derive(serde::Serialize)]
+    struct Response {
+        names: Vec<Name>,
     }
 
-    tracing::debug!("rack_names response: {:?}", pdu_names);
-
-    Ok((StatusCode::OK, Json(HashMap::from([("pdu_names", pdu_names)]))).into_response())
-}
-
-pub async fn rack_names(
-    State(state): State<Arc<AppState>>,
-    Query(params): Query<HashMap<String, String>>
-) -> axum::response::Result<impl IntoResponse> {
-    tracing::debug!("rack_names called with params: {:?}", params);
-    let data = fetch_pdu_data(&state, &params).await?;
-
-    let mut rack_names: HashSet<String> = HashSet::new();
-
-    for block in blocks(&data) {
-        if block[NAME].is_empty() {
-            continue;
-        }
-
-        let rack_name = strip_suffix_ab(&block[NAME])
-            .trim()
-            .to_string();
-
-        rack_names.insert(rack_name);
-    }
-
-    let mut rack_names: Vec<String> = rack_names
-        .into_iter()
-        .collect::<Vec<String>>();
-
-    rack_names.sort();
-    rack_names.resize(32, String::from("-"));
-
-    let mut rack_names_map: BTreeMap<String, String> = BTreeMap::new();
-
-    for (id, name) in rack_names.into_iter().enumerate() {
-        rack_names_map.insert(format!("rack_{}", id+1), name);
-    }
-
-    tracing::debug!("rack_names response: {:?}", rack_names_map);
-
-    Ok((StatusCode::OK, Json(HashMap::from([("rack_names", rack_names_map)]))).into_response())
-}
-
-pub async fn rack_metrics(
-    State(state): State<Arc<AppState>>,
-    Query(params): Query<HashMap<String, String>>
-) -> axum::response::Result<impl IntoResponse> {
-    tracing::debug!("rack_metrics called with params: {:?}", params);
-    let data = fetch_pdu_data(&state, &params).await?;
-
-    let mut pdus: Vec<Pdu> = Vec::new();
-    let mut address: i8 = 1;
-
-    for block in blocks(&data) {
-        let name = block[NAME].to_string();
-
-        if name.is_empty() {
-            continue;
-        }
-
-        let current = block[CURRENT].parse::<f32>().unwrap_or(0.0);
-        let voltage = block[VOLTAGE].parse::<f32>().unwrap_or(0.0);
-        let power = block[POWER].parse::<f32>().unwrap_or(0.0);
-
-        let pdu = Pdu {
-            address: address.to_string(),
-            name,
-            current,
-            voltage,
-            power,
-        };
-
-        pdus.push(pdu);
-        address += 1;
-    }
-
-    pdus.sort_by(|a, b| {
-        a.name.is_empty()
-            .cmp(&b.name.is_empty())
-            .then_with(|| a.name.cmp(&b.name))
-    });
-
-    let mut rack_metrics: BTreeMap<String, Vec<Pdu>> = BTreeMap::new();
-
-    for pdu in pdus {
-        let rack_name = strip_suffix_ab(&pdu.name)
-            .trim()
-            .to_string();
-
-        if let Some(x) = rack_metrics.get_mut(&rack_name) {
-            x.push(pdu);
-        } else {
-            rack_metrics.insert(rack_name, vec![pdu]);
-        }
-    }
-
-    for (_, v) in rack_metrics.iter_mut() {
-        let mut total_current: f32 = 0.0;
-        let mut total_voltage: f32 = 0.0;
-        let mut total_power: f32 = 0.0;
-
-        for i in v.iter() {
-            total_current += i.current;
-            total_voltage += i.voltage;
-            total_power += i.power;
-        }
-
-        total_voltage /= v.len().to_string().parse::<f32>().unwrap_or(1.0);
-
-        let pdu = Pdu {
-            address: String::from(""),
-            name: String::from("Total"),
-            current: total_current,
-            voltage: total_voltage,
-            power: total_power,
-        };
-
-        v.push(pdu);
-    }
-
-    let empty_metrics = Pdu {
-        address: String::from(""),
-        name: String::from(""),
-        current: 0.0,
-        voltage: 0.0,
-        power: 0.0,
-    };
-
-    rack_metrics.insert(String::from("-"), vec![empty_metrics]);
-
-    Ok((StatusCode::OK, Json(HashMap::from([("rack_metrics", rack_metrics)]))).into_response())
+    Ok((StatusCode::OK, Json(Response { names })).into_response())
 }
