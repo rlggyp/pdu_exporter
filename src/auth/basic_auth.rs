@@ -80,7 +80,7 @@ impl BasicAuth {
         Some(credential)
     }
 
-    fn parse_user_pass(&self, credential: &String) -> Option<(String, String)> {
+    fn parse_user_pass(&self, credential: &str) -> Option<(String, String)> {
         let parts: Vec<&str> = credential.splitn(2,':').collect();
 
         if parts.len() != 2 {
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn rejects_credential_without_colon() {
         let auth = BasicAuth::new(HashMap::new());
-        assert_eq!(auth.parse_user_pass(&"userpass".to_string()), None);
+        assert_eq!(auth.parse_user_pass("userpass"), None);
     }
 
     #[test]

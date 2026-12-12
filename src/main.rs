@@ -8,7 +8,7 @@ use config::Config;
 use axum::{http::StatusCode, extract::State, response::IntoResponse, routing::{get, post}, Router};
 use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
-use tokio::sync::{RwLock, watch};
+use tokio::sync::RwLock;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -34,22 +34,16 @@ impl AppConfig {
 
 pub struct AppState {
     config: RwLock<Arc<AppConfig>>,
-    reload_tx: watch::Sender<()>,
 }
 
 impl AppState {
     pub fn new(config: Config) -> Result<Arc<Self>, Error> {
         let config = AppConfig::new(config)?;
 
-        let (reload_tx, reload_rx) = watch::channel(());
         let config = RwLock::new(Arc::new(config));
 
-        let app_state = Arc::new(AppState {
-            config,
-            reload_tx,
-        });
+        let app_state = Arc::new(AppState { config });
 
-        AppState::spawn_reload_config_subscriber(app_state.clone(), reload_rx);
         AppState::spawn_sighup_handler(app_state.clone());
 
         Ok(app_state)
@@ -61,26 +55,17 @@ impl AppState {
         Ok(())
     }
 
-    fn spawn_reload_config_subscriber(app_state: Arc<AppState>, mut reload_rx: watch::Receiver<()>) {
-        tokio::spawn(async move {
-            while reload_rx.changed().await.is_ok() {
-                tracing::info!("Reload triggered by subscriber...");
-                match app_state.reload().await {
-                    Ok(()) => tracing::info!("Reload complete."),
-                    Err(e) => tracing::error!("Failed to reload config: {}.", e),
-                }
-            }
-        });
-    }
-
     fn spawn_sighup_handler(app_state: Arc<AppState>) {
         tokio::spawn(async move {
             let mut hup = signal(SignalKind::hangup())
                 .expect("failed to bind SIGHUP");
 
             while hup.recv().await.is_some() {
-                tracing::info!("Received SIGHUP, sending reload signal...");
-                let _ = app_state.reload_tx.send(());
+                tracing::info!("Received SIGHUP, reloading config...");
+                match app_state.reload().await {
+                    Ok(()) => tracing::info!("Reload complete."),
+                    Err(e) => tracing::error!("Failed to reload config: {}.", e),
+                }
             }
         });
     }

@@ -38,8 +38,8 @@ impl Config {
 
     fn default_scrape_configs() -> ScrapeConfigs {
         ScrapeConfigs {
-            scrape_timeout_seconds: 10,
-            connect_timeout_seconds: 2,
+            scrape_timeout_seconds: ScrapeConfigs::default_scrape_timeout_seconds(),
+            connect_timeout_seconds: ScrapeConfigs::default_connect_timeout_seconds(),
         }
     }
 }

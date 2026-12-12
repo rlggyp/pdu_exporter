@@ -6,7 +6,7 @@ use crate::AppState;
 
 use super::{CURRENT, ENERGY, NAME, POWER, POWER_FACTOR, SENSORS, SENSOR_CHANNELS, VOLTAGE, blocks, metrics::process_metrics};
 
-#[derive(Debug, serde::Serialize, Clone)]
+#[derive(Debug, serde::Serialize)]
 struct Pdu {
     address: String,
     name: String,
@@ -56,8 +56,9 @@ pub async fn pdu_metrics_json(
 
     let mut total_current: f64 = 0.0;
     let mut total_power: f64 = 0.0;
-    let mut temperatures: Vec<f32> = Vec::new();
-    let mut humidities: Vec<f32> = Vec::new();
+    let mut temperature_sum: f32 = 0.0;
+    let mut humidity_sum: f32 = 0.0;
+    let mut sensor_count: usize = 0;
 
     for (index, block) in blocks(&data).enumerate() {
         let address = index + 1;
@@ -88,8 +89,9 @@ pub async fn pdu_metrics_json(
                 let temperature = block[index+1].parse::<f32>().unwrap_or(0.0);
                 let humidity = block[index+2].parse::<f32>().unwrap_or(0.0);
 
-                temperatures.push(temperature);
-                humidities.push(humidity);
+                temperature_sum += temperature;
+                humidity_sum += humidity;
+                sensor_count += 1;
             } else {
                 tracing::debug!("No temperature/humidity data for address={}, channel={}", address, channel);
             }
@@ -102,16 +104,10 @@ pub async fn pdu_metrics_json(
         pdus.push(pdu);
     }
 
-    let average_temperature = if !temperatures.is_empty() {
-        temperatures.iter().sum::<f32>() / temperatures.len() as f32
+    let (average_temperature, average_humidity) = if sensor_count > 0 {
+        (temperature_sum / sensor_count as f32, humidity_sum / sensor_count as f32)
     } else {
-        0.0
-    };
-
-    let average_humidity = if !humidities.is_empty() {
-        humidities.iter().sum::<f32>() / humidities.len() as f32
-    } else {
-        0.0
+        (0.0, 0.0)
     };
 
     #[derive(serde::Serialize)]
@@ -135,7 +131,7 @@ pub async fn pdu_metrics_json(
         average_humidity
     };
 
-    let response = Response { metrics: pdus, summary: summary};
+    let response = Response { metrics: pdus, summary };
 
     Ok((StatusCode::OK, Json(response)).into_response())
 }
