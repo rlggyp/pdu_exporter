@@ -5,7 +5,6 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-// A real status.cgi body is a few KiB; anything far larger is not a PDU.
 const MAX_BODY: usize = 256 * 1024;
 
 #[derive(Clone)]
@@ -65,7 +64,6 @@ impl Client {
             }
             buf.extend_from_slice(&chunk);
         }
-        // Lossy, like the previous response.text(): invalid bytes become U+FFFD.
         let body = String::from_utf8_lossy(&buf);
 
         let data: Box<[Box<str>]> = body.split("?")
@@ -83,7 +81,6 @@ impl Client {
     }
 }
 
-/// `http://<target>/status.cgi`, or `None` unless `target` is a plain `host[:port]`.
 fn status_url(target: &str) -> Option<reqwest::Url> {
     let url = reqwest::Url::parse(&format!("http://{target}/status.cgi")).ok()?;
     let plain = url.path() == "/status.cgi"
@@ -98,7 +95,6 @@ fn status_url(target: &str) -> Option<reqwest::Url> {
 mod tests {
     use super::status_url;
 
-    // Documentation-only addresses (RFC 5737, RFC 3849, .test TLD), not real devices.
     #[test]
     fn accepts_plain_host_and_port() {
         for target in ["192.0.2.10", "192.0.2.10:8080", "pdu.example.test", "[2001:db8::1]:80", "192.168.1.10", "192.168.1.10:8080", "pdu1.local"] {

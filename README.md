@@ -4,31 +4,114 @@ The **PDU Exporter** is a lightweight custom Prometheus exporter designed to col
 
 ## Features
 
-* Supports basic authentication
+* Supports basic authentication (optional)
 * Exposes metrics such as current, voltage, power, energy, temperature, humidity, sensor existence, total_power, total_current
+* JSON API for per-PDU data and names
 * Dockerized for easy deployment
 
 ## Exported Metrics
 
-| Metric Name         | Description                      | Labels               |
-| ------------------- | -------------------------------- | -------------------- |
-| `current`           | Current in Amperes               | `address`            |
-| `voltage`           | Voltage in Volts                 | `address`            |
-| `power`             | Power in Watts                   | `address`            |
-| `power_factor`      | Power factor (0.0 to 1.0)        | `address`            |
-| `energy`            | Energy in kilowatt-hours         | `address`            |
-| `temperature`       | Temperature in Celsius           | `address`, `channel` |
-| `humidity`          | Humidity in percent              | `address`, `channel` |
-| `sensor_exists`     | Sensor existence (1.0 or 0.0)    | `type`               |
-| `total_power`       | Total load in Watts (W)          |                      |
-| `total_current`     | Total load current in Amperes (A)|                      |
+Served by `/pdu` in Prometheus text format. Every metric has `# HELP` and `# TYPE` lines.
+
+| Metric Name         | Type      | Description                              | Labels               |
+| ------------------- | --------- | ---------------------------------------- | -------------------- |
+| `current`           | gauge     | Current in Amperes                       | `address`            |
+| `voltage`           | gauge     | Voltage in Volts                         | `address`            |
+| `power`             | gauge     | Power in Watts                           | `address`            |
+| `power_factor`      | gauge     | Power factor (0.0 to 1.0)                | `address`            |
+| `energy_total`      | counter   | Energy in kilowatt-hours (kWh)           | `address`            |
+| `temperature`       | gauge     | Temperature in Celsius                   | `address`, `channel` |
+| `humidity`          | gauge     | Humidity in percent                      | `address`, `channel` |
+| `sensor_exists`     | gauge     | Sensor existence (1 or 0)                | `type`               |
+| `total_power`       | gauge     | Total load in Watts (W)                  |                      |
+| `total_current`     | gauge     | Total load current in Amperes (A)        |                      |
+
+`temperature` and `humidity` only have a sample for a channel that has a sensor. `sensor_exists` uses `type="temperature"` or `type="humidity"`.
 
 ## API Endpoints
+
+Every endpoint below requires basic auth when `basic_auth_users` is set in the config. All paths can get a prefix from `base_path`.
+
+### `/pdu`
+
+**Method:** `GET`  
+**Description:** Returns the metrics above as Prometheus text (`text/plain; version=0.0.4`).  
+**Query Parameters:**  
+* `target`: Address of the PDU, as `host` or `host:port` (e.g. `192.168.1.1`, `pdu1.local:8080`). No scheme, path, query or `user:password`.
+
+#### Example:
+
+```
+GET /pdu?target=192.168.1.1
+```
+
+### `/api/metrics`
+
+**Method:** `GET`  
+**Description:** Returns the data of each PDU as JSON, plus a summary over all PDUs. The `summary` averages cover all sensors of all PDUs and are `0` when there is no sensor.  
+**Query Parameters:**  
+* `target`: Same as `/pdu`.
+
+#### Example:
+
+```
+GET /api/metrics?target=192.168.1.1
+```
+
+#### Example Response (JSON):
+
+```json
+{
+  "metrics": [
+    {
+      "address": "1",
+      "name": "DC 01-01 A",
+      "voltage": 220.1,
+      "current": 1.5,
+      "power": 330.0,
+      "power_factor": 0.95,
+      "energy_total": 12.25
+    },
+    ...
+  ],
+  "summary": {
+    "total_current": 24.5,
+    "total_power": 5280.0,
+    "average_temperature": 24.5,
+    "average_humidity": 60.0
+  }
+}
+```
+
+### `/api/names`
+
+**Method:** `GET`  
+**Description:** Returns the name of each PDU, in address order. An empty `name` means the slot has no name.  
+**Query Parameters:**  
+* `target`: Same as `/pdu`.
+
+#### Example:
+```
+GET /api/names?target=192.168.1.1
+```
+#### Example Response (JSON):
+
+```json
+{
+  "names": [
+    { "address": "1", "name": "DC 01-01 A" },
+    { "address": "2", "name": "DC 01-01 B" },
+    { "address": "3", "name": "DC 02-02 A" },
+    ...
+    { "address": "32", "name": "DC 32-32 A" }
+  ]
+}
+```
 
 ### `/-/reload`
 
 **Method:** `POST`, `PUT`  
-**Description:** Reloads the configuration without restarting the process.
+**Description:** Reloads the config file without restarting the process. Returns `204 No Content` on success and `500` if the new config cannot be loaded (the old config stays active). `base_path` is not reloaded.
 
 #### Example:
 
@@ -39,42 +122,6 @@ PUT /-/reload
 You can also reload configuration by sending the SIGHUP signal to the `pdu_exporter` process ID using the command below:
 ```bash
 kill -s SIGHUP $(pidof pdu_exporter)
-```
-
-### `/pdu`
-
-**Method:** `GET`  
-**Query Parameters:**  
-* `target`: IP address or hostname of the PDU.
-
-#### Example:
-
-```
-GET /pdu?target=192.168.1.1
-```
-### `/api/names`
-
-**Method:** `GET`  
-**Description:** Returns the name of each PDU, in address order. An empty `name` means the slot has no name.  
-**Query Parameters:**  
-* `target`: IP address or hostname of the PDU.
-
-#### Example:
-```
-GET /api/names?target=192.168.1.1
-```
-#### Example Response (JSON):
-
-```
-{
-  "names": [
-    { "address": "1", "name": "DC 01-01 A" },
-    { "address": "2", "name": "DC 01-01 B" },
-    { "address": "3", "name": "DC 02-02 A" },
-    ...
-    { "address": "32", "name": "DC 32-32 A" }
-  ]
-}
 ```
 
 ## Prometheus Integration
@@ -102,19 +149,21 @@ scrape_configs:
 
 ## PDU Exporter Configuration
 
+The config file path is read from the `CONFIG_FILE` environment variable, which is required. The server exits at startup if it is missing or the file cannot be opened. Every field is optional: an empty file works and uses the defaults below.
+
 ### Example `pdu_exporter.yaml`
 
 ```yaml
 # Scrape configuration timeouts
 scrape_configs:
-  # Maximum duration (in seconds) allowed for a single scrape request.
+  # Maximum duration (in seconds) allowed for a single scrape request. Default: 10.
   scrape_timeout_seconds: 10
 
-  # Maximum time (in seconds) to wait when establishing a TCP connection to the PDU.
+  # Maximum time (in seconds) to wait when establishing a TCP connection to the PDU. Default: 2.
   connect_timeout_seconds: 2
 
 # Usernames and hashed passwords that have full access to the web server via basic authentication.
-# If empty, no basic authentication is required. Passwords are hashed with bcrypt.
+# If empty, no basic authentication is required. Passwords are hashed with bcrypt (cost 12).
 basic_auth_users:
   user: $2a$12$eId/v3HxJFjZWCkeTV/.VeUg5Qie66aPumgGlzELcy2ndCxpo5fV6
   rlggyp: $2a$12$fKG1d9B5d7JDa78s7XBHDu/YD.46VK.t3W8BnujOwErrNCvRB9vsS
@@ -193,17 +242,24 @@ docker compose up -d
 
 ## Error Handling
 
-* **400 Bad Request**: `target` parameter is missing.
-* **401 Unauthorized**: Authentication fails.
-* **502 Bad Gateway**: Device returned an error (non-200 response).
-* **503 Service Unavailable**: PDU is unreachable (network error).
-* **500 Internal Server Error**: I/O or parsing errors.
+* **400 Bad Request**: `target` is missing or is not a plain `host` or `host:port`.
+* **401 Unauthorized**: Basic auth is set and the `Authorization` header is missing or wrong.
+* **502 Bad Gateway**: The PDU answered with a non-200 status (redirects are not followed), the response is larger than 256 KiB, or it has fewer than 2016 fields.
+* **503 Service Unavailable**: The PDU is unreachable (connect error or timeout). Also returned when too many password checks run at the same time.
+* **500 Internal Server Error**: Reading the PDU response body failed, or a config reload failed.
 
 ## Limitations
 
-* Assumes the PDU `/status.cgi` response contains at least 2016 elements
+* Assumes the PDU `/status.cgi` response is split by `?` into at least 2016 fields.
 * Metrics parsing is tightly coupled with this structure.
-* Only supports plain HTTP (no TLS, no SNMP).
+* Only supports plain HTTP to the PDU (no TLS, no SNMP). The PDU connection uses HTTP/1.1 only.
+* The exporter always listens on port `9117`.
+
+## Design Notes
+
+* **Basic auth timing:** Unknown usernames are checked against a dummy bcrypt hash (cost 12), so they take as long as known users. Keep that cost equal to the hashes in `basic_auth_users`. An invalid hash would return instantly and reopen the timing leak.
+* **Bcrypt concurrency:** Each bcrypt check holds a permit until it finishes, even if the request was dropped. Too many checks at once return `503`.
+* **Response size limit:** A real `status.cgi` body is a few KiB. Anything over 256 KiB is rejected as not a PDU.
 
 ## License
 

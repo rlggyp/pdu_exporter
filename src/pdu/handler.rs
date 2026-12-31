@@ -97,7 +97,6 @@ pub async fn pdu_metrics_json(
             }
         }
 
-        // Parse from the raw field as f64, same as /pdu, so both endpoints print the same sum.
         total_current += block[CURRENT].parse::<f64>().unwrap_or(0.0);
         total_power += block[POWER].parse::<f64>().unwrap_or(0.0);
 

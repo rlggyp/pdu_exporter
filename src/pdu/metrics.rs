@@ -1,11 +1,9 @@
 use std::fmt::Write;
 
 use super::{CURRENT, ENERGY, POWER, POWER_FACTOR, SENSORS, SENSOR_CHANNELS, VOLTAGE, blocks};
-// The tests below reach RAW_DATA_LENGTH through `use super::*`.
 #[cfg(test)]
 use super::RAW_DATA_LENGTH;
 
-/// One metric family: `# HELP`, `# TYPE` and its samples. Writes nothing when there are no samples.
 fn family(out: &mut String, name: &str, kind: &str, help: &str, samples: &[(String, String)]) {
     if samples.is_empty() {
         return;
@@ -20,12 +18,10 @@ fn family(out: &mut String, name: &str, kind: &str, help: &str, samples: &[(Stri
     }
 }
 
-/// Non-finite values become 0, as before. `+ 0.0` turns -0 into 0.
 fn format_value(number: f64) -> String {
     if number.is_finite() { (number + 0.0).to_string() } else { "0".to_string() }
 }
 
-/// Empty or unparsable fields become 0, as before.
 fn format_number(number: &str) -> String {
     number.parse().map_or_else(|_| "0".to_string(), format_value)
 }
@@ -69,7 +65,6 @@ pub fn process_metrics(data: &[Box<str>]) -> String {
         (r#"type="temperature""#.to_string(), (!temperature.is_empty() as u8).to_string()),
     ];
 
-    // Families in alphabetical order, as the old renderer sorted them.
     let mut out = String::new();
     family(&mut out, "current", "gauge", "Current in ampere", &current);
     family(&mut out, "energy_total", "counter", "Energy in kWh", &energy);
@@ -79,7 +74,7 @@ pub fn process_metrics(data: &[Box<str>]) -> String {
     family(&mut out, "sensor_exists", "gauge", "Sensor exists (bool)", &sensor_exists);
     family(&mut out, "temperature", "gauge", "Temperature in celsius", &temperature);
     family(&mut out, "total_current", "gauge", "Total current in amperes", &[(String::new(), format_value(total_current))]);
-    family(&mut out, "total_power", "gauge", "Total power consumption in watts", &[(String::new(), format_value(total_power))]);
+    family(&mut out, "total_power", "gauge", "Sum of power of all PDU addresses in watts", &[(String::new(), format_value(total_power))]);
     family(&mut out, "voltage", "gauge", "Voltage in volt", &voltage);
 
     tracing::debug!("Rendered {} bytes of metrics", out.len());
