@@ -7,6 +7,7 @@ The **PDU Exporter** is a lightweight custom Prometheus exporter designed to col
 * Supports basic authentication (optional)
 * Exposes metrics such as current, voltage, power, energy, temperature, humidity, sensor existence, total_power, total_current
 * JSON API for per-PDU data and names
+* Optional SNMP v2c fallback when the PDU web page fails
 * Dockerized for easy deployment
 
 ## Exported Metrics
@@ -38,6 +39,7 @@ Every endpoint below requires basic auth when `basic_auth_users` is set in the c
 **Description:** Returns the metrics above as Prometheus text (`text/plain; version=0.0.4`).  
 **Query Parameters:**  
 * `target`: Address of the PDU, as `host` or `host:port` (e.g. `192.168.1.1`, `pdu1.local:8080`). No scheme, path, query or `user:password`.
+* `auth` (optional): Name of the SNMP auth used by the [SNMP fallback](#snmp-fallback). Default: `public_v2`.
 
 #### Example:
 
@@ -48,9 +50,9 @@ GET /pdu?target=192.168.1.1
 ### `/api/metrics`
 
 **Method:** `GET`  
-**Description:** Returns the data of each PDU as JSON, plus a summary over all PDUs. The `summary` averages cover all sensors of all PDUs and are `0` when there is no sensor.  
+**Description:** Returns the data of each PDU as JSON (`name` is empty when served from SNMP), plus a summary over all PDUs. The `summary` averages cover all sensors of all PDUs and are `0` when there is no sensor.  
 **Query Parameters:**  
-* `target`: Same as `/pdu`.
+* `target`, `auth`: Same as `/pdu`.
 
 #### Example:
 
@@ -86,7 +88,7 @@ GET /api/metrics?target=192.168.1.1
 ### `/api/names`
 
 **Method:** `GET`  
-**Description:** Returns the name of each PDU, in address order. An empty `name` means the slot has no name.  
+**Description:** Returns the name of each PDU, in address order. An empty `name` means the slot has no name. Never uses SNMP, because the MIB has no names.  
 **Query Parameters:**  
 * `target`: Same as `/pdu`.
 
@@ -171,6 +173,36 @@ basic_auth_users:
 # e.g. base_path: /pdu-exporter  ->  /pdu-exporter/pdu, /pdu-exporter/-/reload, ...
 # Leave empty if the proxy strips the prefix. Read at startup only (not on reload).
 base_path: ""
+# Optional SNMP v2c fallback. Leave this section out to disable it.
+snmp:
+  # Maximum duration (in seconds) of the whole SNMP read. Default: 10.
+  timeout_seconds: 10
+  # Default: 161.
+  port: 161
+  # Named communities, chosen with the `auth` query parameter. `public_v2` is used when `auth` is missing.
+  auths:
+    public_v2:
+      community: public
+    site_a:
+      community: change-me
+```
+
+### SNMP Fallback
+
+`/pdu` and `/api/metrics` always try HTTP first. If the PDU is unreachable, times out, answers with a non-200 status, or sends an incomplete or oversized body, the same data is read over SNMP v2c. Metric names, labels and units stay the same, and a warning is logged.
+
+* PDU versions 1.2.0 and 1.2.1 use different OIDs. The right one is detected automatically.
+* If SNMP fails too, or any unit is missing, the original HTTP error is returned. Partial data is never served.
+* Without `public_v2` in the config, requests without `auth` have no fallback.
+* SNMP has 7 sensor channels (HTTP has 16). A channel reading 0 for both temperature and humidity counts as having no sensor.
+* Set the Prometheus `scrape_timeout` above `scrape_timeout_seconds` + `snmp.timeout_seconds`. For example, use `scrape_timeout_seconds: 2`, `timeout_seconds: 10` and a Prometheus `scrape_timeout` of `13s`.
+* SNMP v2c sends the community in plain text. Use a read-only community.
+
+To choose an auth per job, add it to the Prometheus scrape config:
+
+```yaml
+    params:
+      auth: [site_a]
 ```
 
 ## Docker Usage
@@ -242,7 +274,7 @@ docker compose up -d
 
 ## Error Handling
 
-* **400 Bad Request**: `target` is missing or is not a plain `host` or `host:port`.
+* **400 Bad Request**: `target` is missing or is not a plain `host` or `host:port`, or `auth` is not in the config.
 * **401 Unauthorized**: Basic auth is set and the `Authorization` header is missing or wrong.
 * **502 Bad Gateway**: The PDU answered with a non-200 status (redirects are not followed), the response is larger than 256 KiB, or it has fewer than 2016 fields.
 * **503 Service Unavailable**: The PDU is unreachable (connect error or timeout). Also returned when too many password checks run at the same time.
@@ -252,7 +284,7 @@ docker compose up -d
 
 * Assumes the PDU `/status.cgi` response is split by `?` into at least 2016 fields.
 * Metrics parsing is tightly coupled with this structure.
-* Only supports plain HTTP to the PDU (no TLS, no SNMP). The PDU connection uses HTTP/1.1 only.
+* Only supports plain HTTP (no TLS) and SNMP v2c to the PDU. The PDU connection uses HTTP/1.1 only.
 * The exporter always listens on port `9117`.
 
 ## Design Notes

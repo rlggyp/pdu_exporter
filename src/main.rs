@@ -21,7 +21,7 @@ pub struct AppConfig {
 impl AppConfig {
     fn new(config: Config) -> Result<Self, Error> {
         let credentials = config.basic_auth_users.clone();
-        let client = pdu::client::Client::new(config.scrape_configs)?;
+        let client = pdu::client::Client::new(config.scrape_configs, config.snmp)?;
 
         let app_config = Self {
             basic_auth: BasicAuth::new(credentials),

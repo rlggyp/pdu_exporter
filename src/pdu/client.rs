@@ -1,4 +1,4 @@
-use crate::{Error, config, pdu::RAW_DATA_LENGTH};
+use crate::{Error, config, pdu::{RAW_DATA_LENGTH, snmp}};
 
 use std::time::Duration;
 
@@ -6,14 +6,16 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
 const MAX_BODY: usize = 256 * 1024;
+const DEFAULT_AUTH: &str = "public_v2";
 
 #[derive(Clone)]
 pub struct Client {
     http_client: reqwest::Client,
+    snmp: Option<config::SnmpConfig>,
 }
 
 impl Client {
-    pub fn new(config: config::ScrapeConfigs) -> Result<Self, Error> {
+    pub fn new(config: config::ScrapeConfigs, snmp: Option<config::SnmpConfig>) -> Result<Self, Error> {
         let http_client = reqwest::ClientBuilder::new()
             .http1_only()
             .http1_ignore_invalid_headers_in_responses(true)
@@ -22,12 +24,47 @@ impl Client {
             .timeout(Duration::from_secs(config.scrape_timeout_seconds))
             .build()?;
 
-        let client = Self { http_client };
+        let client = Self { http_client, snmp };
 
         Ok(client)
     }
 
-    pub async fn fetch_data(&self, target: &str) -> Result<Box<[Box<str>]>, Response> {
+    pub async fn fetch_data(&self, target: &str, auth: Option<&str>) -> Result<Box<[Box<str>]>, Response> {
+        let community = self.community(auth)?;
+        let http_error = match self.fetch_http(target).await {
+            Ok(data) => return Ok(data),
+            Err(response) => response,
+        };
+        let (Some((config, community)), Some(url)) = (community, status_url(target)) else {
+            return Err(http_error);
+        };
+
+        let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+        match snmp::fetch(host, config, community).await {
+            Ok(data) => {
+                tracing::warn!("HTTP to {} failed with {}, served from SNMP", target, http_error.status());
+                Ok(data)
+            }
+            Err(e) => {
+                tracing::warn!("HTTP to {} failed with {}, SNMP fallback failed: {}", target, http_error.status(), e);
+                Err(http_error)
+            }
+        }
+    }
+
+    fn community(&self, auth: Option<&str>) -> Result<Option<(&config::SnmpConfig, &str)>, Response> {
+        let found = self.snmp.as_ref().and_then(|config| {
+            let entry = config.auths.get(auth.unwrap_or(DEFAULT_AUTH))?;
+            Some((config, entry.community.as_str()))
+        });
+        if auth.is_some() && found.is_none() {
+            tracing::debug!("Unknown `auth` parameter");
+            return Err((StatusCode::BAD_REQUEST, "Unknown `auth` parameter").into_response());
+        }
+        Ok(found)
+    }
+
+    pub async fn fetch_http(&self, target: &str) -> Result<Box<[Box<str>]>, Response> {
         let Some(url) = status_url(target) else {
             tracing::debug!("Rejected invalid target: {}", target);
             return Err((StatusCode::BAD_REQUEST, "Invalid `target` parameter").into_response());
@@ -93,7 +130,25 @@ fn status_url(target: &str) -> Option<reqwest::Url> {
 
 #[cfg(test)]
 mod tests {
-    use super::status_url;
+    use super::*;
+
+    fn client(config: &str) -> Client {
+        let config: config::Config = yaml_serde::from_str(config).unwrap();
+        Client::new(config.scrape_configs, config.snmp).unwrap()
+    }
+
+    #[test]
+    fn selects_the_community_by_auth_name() {
+        let with_default = client("snmp: {auths: {public_v2: {community: one}, site_x: {community: two}}}");
+        let community = |auth| with_default.community(auth).map(|found| found.map(|(_, community)| community));
+        assert_eq!(community(None).unwrap(), Some("one"));
+        assert_eq!(community(Some("site_x")).unwrap(), Some("two"));
+        assert_eq!(community(Some("nope")).unwrap_err().status(), StatusCode::BAD_REQUEST);
+
+        assert!(client("snmp: {auths: {site_x: {community: two}}}").community(None).unwrap().is_none());
+        assert!(client("{}").community(None).unwrap().is_none());
+        assert!(client("{}").community(Some("site_x")).is_err());
+    }
 
     #[test]
     fn accepts_plain_host_and_port() {
