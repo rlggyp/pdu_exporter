@@ -21,7 +21,31 @@ impl ScrapeConfigs {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Deserialize)]
+pub struct SnmpAuth {
+    pub community: String,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct SnmpConfig {
+    #[serde(default = "SnmpConfig::default_timeout_seconds")]
+    pub timeout_seconds: u64,
+    #[serde(default = "SnmpConfig::default_port")]
+    pub port: u16,
+    pub auths: HashMap<String, SnmpAuth>,
+}
+
+impl SnmpConfig {
+    fn default_timeout_seconds() -> u64 {
+        10
+    }
+
+    fn default_port() -> u16 {
+        161
+    }
+}
+
+#[derive(Deserialize)]
 pub struct Config {
     #[serde(default = "Config::default_scrape_configs")]
     pub scrape_configs: ScrapeConfigs,
@@ -29,6 +53,8 @@ pub struct Config {
     pub basic_auth_users: HashMap<String, String>,
     #[serde(default)]
     pub base_path: String,
+    #[serde(default)]
+    pub snmp: Option<SnmpConfig>,
 }
 
 impl Config {

@@ -23,17 +23,23 @@ struct Name {
     name: String,
 }
 
-async fn fetch_pdu_data(
-    state: &Arc<AppState>,
-    params: &HashMap<String, String>
-) -> axum::response::Result<Box<[Box<str>]>> {
+fn target_param(params: &HashMap<String, String>) -> axum::response::Result<&str> {
     let target = params.get("target").ok_or_else(|| {
         tracing::debug!("Missing `target` parameter");
         (StatusCode::BAD_REQUEST, "Missing `target` parameter")
     })?;
+    Ok(target)
+}
+
+async fn fetch_pdu_data(
+    state: &Arc<AppState>,
+    params: &HashMap<String, String>
+) -> axum::response::Result<Box<[Box<str>]>> {
+    let target = target_param(params)?;
+    let auth = params.get("auth").map(String::as_str);
 
     let state: Arc<crate::AppConfig> = state.config.read().await.clone();
-    Ok(state.client.fetch_data(target).await?)
+    Ok(state.client.fetch_data(target, auth).await?)
 }
 
 pub async fn pdu_metrics(
@@ -140,7 +146,9 @@ pub async fn pdu_names(
     Query(params): Query<HashMap<String, String>>
 ) -> axum::response::Result<impl IntoResponse> {
     tracing::debug!("pdu_names called with params: {:?}", params);
-    let data = fetch_pdu_data(&state, &params).await?;
+    let target = target_param(&params)?;
+    let state: Arc<crate::AppConfig> = state.config.read().await.clone();
+    let data = state.client.fetch_http(target).await?;
 
     let names: Vec<Name> = blocks(&data).enumerate()
         .map(|(index, block)| Name { address: (index + 1).to_string(), name: block[NAME].to_string() })
