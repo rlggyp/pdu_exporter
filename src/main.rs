@@ -92,7 +92,6 @@ async fn main() -> Result<(), Error> {
         .route("/api/metrics", get(pdu::handler::pdu_metrics_json))
         .route_layer(axum::middleware::from_fn_with_state(app_state.clone(), basic_auth))
         .with_state(app_state.clone());
-    // Serve under a prefix when behind a reverse proxy that does not strip it.
     let app = if base_path.is_empty() { app } else { Router::new().nest(&format!("/{base_path}"), app) };
 
     let bind_address = "0.0.0.0:9117";

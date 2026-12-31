@@ -5,8 +5,6 @@ use axum::{extract::{Request, State}, http::{HeaderMap, HeaderValue, StatusCode,
 use base64::{engine::general_purpose, Engine};
 use tokio::sync::{RwLock, Semaphore};
 
-// bcrypt hash (cost 12) of a random, discarded secret. Verified against for unknown usernames
-// so they take as long as known ones. Keep the cost equal to the hashes in basic_auth_users.
 const DUMMY_BCRYPT_HASH: &str = "$2b$12$NaoIKmeNT0UVg2veijoLwuFn9Giyj9aY934qfWm3nsdOiRAXy9FGe";
 
 #[derive(Clone)]
@@ -95,7 +93,6 @@ impl BasicAuth {
         Some((username, password))
     }
 
-    /// `Err(503)` when too many bcrypt checks are already running.
     async fn verify(&self, credential: Credential) -> Result<bool, StatusCode> {
         let Some((username, password)) = self.parse_user_pass(&credential.decoded) else {
             return Ok(false);
@@ -111,7 +108,7 @@ impl BasicAuth {
         let hash = user_hash.unwrap_or_else(|| DUMMY_BCRYPT_HASH.to_string());
 
         let result = tokio::task::spawn_blocking(move || {
-            let _permit = permit; // released when bcrypt finishes, even if the request was dropped
+            let _permit = permit;
             bcrypt::verify(password, &hash)
         })
         .await;
@@ -205,7 +202,6 @@ mod tests {
 
     #[test]
     fn parses_basic_scheme_case_insensitively() {
-        // "dXNlcjpwYXNz" = base64("user:pass")
         for header in ["Basic dXNlcjpwYXNz", "basic dXNlcjpwYXNz", "BASIC dXNlcjpwYXNz"] {
             let credential = BasicAuth::is_valid_basic_auth_header(header).expect(header);
             assert_eq!(credential.decoded, "user:pass");
@@ -235,7 +231,6 @@ mod tests {
 
     #[test]
     fn dummy_hash_is_valid_bcrypt() {
-        // An invalid hash would make bcrypt return Err instantly and reopen the timing leak.
         assert_eq!(bcrypt::verify("not-the-secret", DUMMY_BCRYPT_HASH).ok(), Some(false));
     }
 }
